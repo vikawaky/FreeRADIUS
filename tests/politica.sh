@@ -47,6 +47,9 @@ INSERT INTO orion.accounts (organization_id, username_key, username, password, r
    '00000000-0000-0000-0000-000000000002', 'h', 'ipoe'),
   ('00000000-0000-0000-0000-0000000000a1', 'aabbcc001133', 'aabbcc001133', 'senha-mac', '[]',
    '00000000-0000-0000-0000-000000000003', 'h', 'pppoe'),
+  -- Usuário com "&" (MundoNet.TV 29/11/2026): não pode chegar escapado como J=26E.
+  ('00000000-0000-0000-0000-0000000000a1', 'cliente_001_j&e', 'CLIENTE_001_J&E', 'senha-amp', '[]',
+   '00000000-0000-0000-0000-000000000005', 'h', 'pppoe'),
   -- Outro ISP (sem NAS aqui): a MAC dele não vale para este NAS.
   ('00000000-0000-0000-0000-0000000000a2', 'aa:bb:cc:00:11:77', 'AA:BB:CC:00:11:77', '', '[]',
    '00000000-0000-0000-0000-000000000004', 'h', 'ipoe');
@@ -106,6 +109,7 @@ DHCP_SEM_ST=('NAS-Identifier = "mk"' 'NAS-Port-Type = Ethernet' 'Called-Station-
 caso "PPPoE PAP com a senha certa"             auth 'Access-Accept|Mikrotik-Rate-Limit = "10M/10M"|Framed-Pool = "pool-pppoe"' 'User-Name = "cliente1"' 'User-Password = "senha1"' "${PPP[@]}"
 caso "PPPoE PAP com a senha errada"            auth 'Access-Reject' 'User-Name = "cliente1"' 'User-Password = "errada"' "${PPP[@]}"
 caso "PPPoE CHAP"                              auth 'Access-Accept' 'User-Name = "cliente1"' 'CHAP-Password = "senha1"' "${PPP[@]}"
+caso "PPPoE usuário com &"                  auth 'Received Access-Accept|!Access-Reject' 'User-Name = "CLIENTE_001_J&E"' 'User-Password = "senha-amp"' "${PPP[@]}"
 caso "PPPoE usuário inexistente"               auth 'Access-Reject' 'User-Name = "ninguem"' 'User-Password = "x"' "${PPP[@]}"
 caso "IPoE: pedido do DHCP com MAC conhecida"  auth 'Access-Accept|Session-Timeout = 1800|Framed-IP-Address = 10.20.0.50|Mikrotik-Rate-Limit = "20M/20M"|!Framed-Pool|!Mikrotik-Group' 'User-Name = "AA:BB:CC:00:11:22"' 'User-Password = ""' "${DHCP[@]}"
 caso "IPoE: MAC em outro formato"              auth 'Access-Accept|Framed-IP-Address = 10.20.0.50' 'User-Name = "aa-bb-cc-00-11-22"' 'User-Password = ""' "${DHCP[@]}"
