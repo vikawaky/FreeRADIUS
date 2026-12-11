@@ -50,6 +50,9 @@ INSERT INTO orion.accounts (organization_id, username_key, username, password, r
   -- Usuário com "&" (MundoNet.TV 29/11/2026): não pode chegar escapado como J=26E.
   ('00000000-0000-0000-0000-0000000000a1', 'cliente_001_j&e', 'CLIENTE_001_J&E', 'senha-amp', '[]',
    '00000000-0000-0000-0000-000000000005', 'h', 'pppoe'),
+  -- Usuário com ñ (Acortando Distancias 11/12/2026): o Orion guarda UTF-8; o CPE manda 0xF1.
+  ('00000000-0000-0000-0000-0000000000a1', 'ordoñezjose@acortando', 'ordoñezjose@acortando', 'senha-enie', '[]',
+   '00000000-0000-0000-0000-000000000006', 'h', 'pppoe'),
   -- Outro ISP (sem NAS aqui): a MAC dele não vale para este NAS.
   ('00000000-0000-0000-0000-0000000000a2', 'aa:bb:cc:00:11:77', 'AA:BB:CC:00:11:77', '', '[]',
    '00000000-0000-0000-0000-000000000004', 'h', 'ipoe');
@@ -110,6 +113,12 @@ caso "PPPoE PAP com a senha certa"             auth 'Access-Accept|Mikrotik-Rate
 caso "PPPoE PAP com a senha errada"            auth 'Access-Reject' 'User-Name = "cliente1"' 'User-Password = "errada"' "${PPP[@]}"
 caso "PPPoE CHAP"                              auth 'Access-Accept' 'User-Name = "cliente1"' 'CHAP-Password = "senha1"' "${PPP[@]}"
 caso "PPPoE usuário com &"                  auth 'Received Access-Accept|!Access-Reject' 'User-Name = "CLIENTE_001_J&E"' 'User-Password = "senha-amp"' "${PPP[@]}"
+# ñ em Windows-1252/Latin-1 (0xF1, como o CPE manda o usuário digitado no Winbox), em UTF-8 e com "+".
+ENIE_LATIN='User-Name = "ordo\361ezjose@acortando"'
+caso "PPPoE ñ em Latin-1 (PAP)"              auth 'Received Access-Accept|!Access-Reject' "$ENIE_LATIN" 'User-Password = "senha-enie"' "${PPP[@]}"
+caso "PPPoE ñ em Latin-1 (CHAP)"             auth 'Received Access-Accept|!Access-Reject' "$ENIE_LATIN" 'CHAP-Password = "senha-enie"' "${PPP[@]}"
+caso "PPPoE ñ em Latin-1 com senha errada"   auth 'Access-Reject' "$ENIE_LATIN" 'User-Password = "errada"' "${PPP[@]}"
+caso "PPPoE ñ em UTF-8"                      auth 'Received Access-Accept|!Access-Reject' 'User-Name = "ordoñezjose@acortando"' 'User-Password = "senha-enie"' "${PPP[@]}"
 caso "PPPoE usuário inexistente"               auth 'Access-Reject' 'User-Name = "ninguem"' 'User-Password = "x"' "${PPP[@]}"
 caso "IPoE: pedido do DHCP com MAC conhecida"  auth 'Access-Accept|Session-Timeout = 1800|Framed-IP-Address = 10.20.0.50|Mikrotik-Rate-Limit = "20M/20M"|!Framed-Pool|!Mikrotik-Group' 'User-Name = "AA:BB:CC:00:11:22"' 'User-Password = ""' "${DHCP[@]}"
 caso "IPoE: MAC em outro formato"              auth 'Access-Accept|Framed-IP-Address = 10.20.0.50' 'User-Name = "aa-bb-cc-00-11-22"' 'User-Password = ""' "${DHCP[@]}"
@@ -159,7 +168,7 @@ caso "Accounting-Off do NAS"                    acct 'Accounting-Response' 'Acct
 confere "eventos do ciclo"                      "SELECT string_agg(tipo, ',' ORDER BY id) FROM orion.acct_eventos" "accounting_on,reapertura,accounting_off"
 
 # ---- Rejeições agregadas por categoria ----
-confere "rejeições por categoria"               "SELECT string_agg(categoria || '=' || n, ' ' ORDER BY categoria) FROM (SELECT categoria, sum(intentos) n FROM orion.rechazos GROUP BY 1) x" "credencial_incorrecta=2 mac_desconocida=2 politica=5 usuario_inexistente=1"
+confere "rejeições por categoria"               "SELECT string_agg(categoria || '=' || n, ' ' ORDER BY categoria) FROM (SELECT categoria, sum(intentos) n FROM orion.rechazos GROUP BY 1) x" "credencial_incorrecta=3 mac_desconocida=2 politica=5 usuario_inexistente=1"
 SQL -c "INSERT INTO orion.config (clave, valor) VALUES ('rechazos_muestra_hora', '2')" >/dev/null
 ANTES="$(SQL -c "SELECT count(*) FROM orion.auth_log WHERE resultado = 'Access-Reject'")"
 for _ in 1 2 3 4 5; do caso "loop com usuário inexistente" auth 'Access-Reject' 'User-Name = "fantasma"' 'User-Password = "x"' "${PPP[@]}"; done
