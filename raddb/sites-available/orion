@@ -1,4 +1,5 @@
-# Servidor RADIUS do Orion (PPPoE: PAP, CHAP, MS-CHAP; IPoE: MAC do cliente no pedido do DHCP).
+# Servidor RADIUS do Orion (PPPoE: PAP, CHAP, MS-CHAP; IPoE: MAC do cliente no pedido do DHCP;
+# hotspot: fichas com limite de tempo, dados e dispositivos).
 server orion {
 	listen {
 		type = auth
@@ -42,6 +43,16 @@ server orion {
 		    && (&User-Name =~ /^[0-9A-Fa-f]{2}([:.-]?[0-9A-Fa-f]{2}){5}$/)) {
 			update request {
 				&Tmp-String-5 := "ipoe"
+			}
+		}
+		# Hotspot: qualquer outro pedido que não seja PPP (o hotspot do MikroTik manda
+		# Service-Type = Login-User, Calling-Station-Id = MAC do aparelho e Called-Station-Id = nome
+		# do servidor de hotspot). As consultas recebem "hotspot/<MAC>/<servidor>" e só então uma
+		# ficha de hotspot pode responder, e só se não houver conta PPPoE com esse usuário
+		# (orion.hotspot_eval). Num pedido PPP a marca não existe: uma ficha nunca abre um PPPoE.
+		elsif (!&Framed-Protocol) {
+			update request {
+				&Tmp-String-5 := "hotspot/%{Calling-Station-Id}/%{Called-Station-Id}"
 			}
 		}
 		# Sem filter_username: a política padrão rejeita usuário com realm sem
