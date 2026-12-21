@@ -165,5 +165,38 @@ ANTES="$(SQL -c "SELECT count(*) FROM orion.auth_log WHERE resultado = 'Access-R
 for _ in 1 2 3 4 5; do caso "loop com usuário inexistente" auth 'Access-Reject' 'User-Name = "fantasma"' 'User-Password = "x"' "${PPP[@]}"; done
 confere "amostragem: 5 contadas, 2 detalhadas"  "SELECT intentos, sin_detalle, (SELECT count(*) FROM orion.auth_log WHERE resultado = 'Access-Reject') - $ANTES FROM orion.rechazos WHERE username_key = 'fantasma'" "5|3|2"
 
+# ---- Hotspot: fichas (orion.hotspot_fichas) num pedido como o do hotspot do MikroTik ----
+SQL >/dev/null <<'SQLEOF'
+SELECT orion.hotspot_aplicar('[
+ {"id":"00000000-0000-0000-0000-0000000000f1","organization_id":"00000000-0000-0000-0000-0000000000a1","codigo":"abc23456","activo":true,"estado":"vendida","rev":1,"validez_seg":86400,"tiempo_seg":3600,"bajada_kbps":5000,"subida_kbps":2000,"dispositivos":1,"fijar_mac":true},
+ {"id":"00000000-0000-0000-0000-0000000000f2","organization_id":"00000000-0000-0000-0000-0000000000a1","codigo":"dat23456","clave":"4321","activo":true,"estado":"vendida","rev":2,"datos_bytes":6442450944,"dispositivos":2,"fijar_mac":false},
+ {"id":"00000000-0000-0000-0000-0000000000f3","organization_id":"00000000-0000-0000-0000-0000000000a1","codigo":"anu23456","activo":false,"estado":"anulada","rev":3,"tiempo_seg":60},
+ {"id":"00000000-0000-0000-0000-0000000000f4","organization_id":"00000000-0000-0000-0000-0000000000a1","codigo":"cliente1","activo":true,"estado":"vendida","rev":4,"tiempo_seg":60}
+]'::jsonb);
+SQLEOF
+HS=('Service-Type = Login-User' 'NAS-Port-Type = Wireless-802.11' 'NAS-Identifier = "mk"' 'Called-Station-Id = "hotspot1"' 'Framed-IP-Address = 10.5.50.9')
+HS1=("${HS[@]}" 'Calling-Station-Id = "AA:BB:CC:10:00:01"')
+HS2=("${HS[@]}" 'Calling-Station-Id = "AA:BB:CC:10:00:02"')
+caso "hotspot: ficha sem senha (PAP, senha = código)" auth 'Access-Accept|Session-Timeout = 3600|Mikrotik-Rate-Limit = "2000k/5000k"|Acct-Interim-Interval = 300|Idle-Timeout = 300|!Framed-Pool|!Mikrotik-Group' 'User-Name = "abc23456"' 'User-Password = "abc23456"' "${HS1[@]}"
+caso "hotspot: ficha sem senha por CHAP"        auth 'Access-Accept|Session-Timeout' 'User-Name = "ABC-23456"' 'CHAP-Password = "qualquer"' "${HS1[@]}"
+caso "hotspot: outro aparelho na ficha fixada"  auth 'Access-Reject|Reply-Message = "Ficha ya usada en otro dispositivo"' 'User-Name = "abc23456"' 'User-Password = "abc23456"' "${HS2[@]}"
+caso "hotspot: ficha com senha certa"           auth 'Access-Accept|Mikrotik-Total-Limit = 2147483648|Mikrotik-Total-Limit-Gigawords = 1|!Session-Timeout' 'User-Name = "dat23456"' 'User-Password = "4321"' "${HS1[@]}"
+caso "hotspot: ficha com senha certa por CHAP"  auth 'Access-Accept' 'User-Name = "dat23456"' 'CHAP-Password = "4321"' "${HS1[@]}"
+caso "hotspot: ficha com senha errada"          auth 'Access-Reject' 'User-Name = "dat23456"' 'User-Password = "0000"' "${HS1[@]}"
+caso "hotspot: ficha anulada diz o motivo"      auth 'Access-Reject|Reply-Message = "Ficha anulada"' 'User-Name = "anu23456"' 'User-Password = "x"' "${HS1[@]}"
+caso "hotspot: código inexistente"              auth 'Access-Reject|!Reply-Message' 'User-Name = "nada2345"' 'User-Password = "x"' "${HS1[@]}"
+caso "ficha num pedido PPPoE não existe"        auth 'Access-Reject' 'User-Name = "abc23456"' 'User-Password = "abc23456"' "${PPP[@]}"
+caso "cliente PPPoE continua com a senha dele"  auth 'Access-Accept|Mikrotik-Rate-Limit = "10M/10M"|!Session-Timeout' 'User-Name = "cliente1"' 'User-Password = "senha1"' "${PPP[@]}"
+caso "usuário PPPoE num pedido de hotspot: vale a conta, não a ficha" auth 'Access-Reject' 'User-Name = "cliente1"' 'User-Password = "x"' "${HS1[@]}"
+caso "hotspot: accounting Start"                acct 'Accounting-Response' 'Acct-Status-Type = Start' 'Acct-Session-Id = "h1"' 'User-Name = "abc23456"' "${HS1[@]}"
+caso "hotspot: accounting Interim"              acct 'Accounting-Response' 'Acct-Status-Type = Interim-Update' 'Acct-Session-Id = "h1"' 'User-Name = "abc23456"' 'Acct-Session-Time = 600' 'Acct-Input-Octets = 1000' 'Acct-Output-Octets = 9000' "${HS1[@]}"
+confere "hotspot: primeiro uso, aparelho e consumo" "SELECT primer_uso IS NOT NULL, vence IS NOT NULL, macs, uso_seg, bytes_bajada, bytes_subida, sesiones FROM orion.hotspot_fichas WHERE codigo = 'abc23456'" "t|t|{aa:bb:cc:10:00:01}|600|9000|1000|1"
+confere "hotspot: sessão não vai ao Orion como PPPoE" "SELECT synced_at = 'infinity', connection_id IS NULL, ficha_id FROM orion.sessions WHERE username = 'abc23456'" "t|t|00000000-0000-0000-0000-0000000000f1"
+caso "hotspot: reconexão recebe o resto do tempo" auth 'Access-Accept|Session-Timeout = 3000' 'User-Name = "abc23456"' 'User-Password = "abc23456"' "${HS1[@]}"
+caso "hotspot: accounting Stop no limite"       acct 'Accounting-Response' 'Acct-Status-Type = Stop' 'Acct-Session-Id = "h1"' 'User-Name = "abc23456"' 'Acct-Session-Time = 3600' 'Acct-Terminate-Cause = Session-Timeout' "${HS1[@]}"
+caso "hotspot: tempo esgotado diz o motivo"     auth 'Access-Reject|Reply-Message = "Tiempo agotado"' 'User-Name = "abc23456"' 'User-Password = "abc23456"' "${HS1[@]}"
+confere "hotspot: fichas fora do log e das rejeições do PPPoE" "SELECT (SELECT count(*) FROM orion.auth_log WHERE username IN ('abc23456', 'dat23456', 'anu23456')), (SELECT count(*) FROM orion.rechazos WHERE username_key IN ('abc23456', 'dat23456', 'anu23456'))" "0|0"
+confere "hotspot: código inexistente conta no freio do aparelho" "SELECT intentos FROM orion.hotspot_intentos WHERE mac = 'aa:bb:cc:10:00:01'" "1"
+
 if [ $FALHAS -gt 0 ]; then echo "FALHOU: $FALHAS de $N casos"; tail -5 "$T/radius.log"; exit 1; fi
 echo "OK: $N casos"
